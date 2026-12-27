@@ -109,7 +109,7 @@ if [[ ! -f "$GKI_DIR/.prepared_mumu" ]]; then
     echo "GKI source root: $GKI_SRC"
     mv "$GKI_SRC" "$GKI_DIR"
     rm -rf "$WORK_DIR/gki_extract"
-    zcat "$REPO_ROOT/stock/config.txt" > "$GKI_DIR/.config"
+    cp "$REPO_ROOT/stock/config.txt" "$GKI_DIR/.config"
     sed -i 's/^CONFIG_CC_IS_CLANG=y/# CONFIG_CC_IS_CLANG is not set/' "$GKI_DIR/.config"
     make -C "$GKI_DIR" ARCH=x86_64 olddefconfig
     make -C "$GKI_DIR" ARCH=x86_64 -j"$(nproc)" modules_prepare
