@@ -20,6 +20,12 @@ SUSFS_BINS_URL="https://github.com/sidex15/susfs4ksu-binaries.git"
 SUSFS_BINS_COMMIT="14b577368caf43c84577918f5d8ba6cae56c8d63"
 KERNEL_TAG="android14-6.1-2024-08_r1"
 KERNEL_TAR_URL="https://android.googlesource.com/kernel/common/+archive/refs/tags/${KERNEL_TAG}.tar.gz"
+# MuMu's bzImage uses concatenated LZ4 legacy blocks. lz4 1.10's CLI fails to
+# decode them, so build the patch tool from pinned lz4 1.9.4 sources instead of
+# trusting whatever lz4 happens to be preinstalled on the runner.
+LZ4_VER="1.9.4"
+LZ4_TAR_URL="https://github.com/lz4/lz4/releases/download/v${LZ4_VER}/lz4-${LZ4_VER}.tar.gz"
+LZ4_TAR_SHA256="0b0e3aa07c8c063ddf40b082bdf7e37a1562bda40a0ff5272957f3e987e0e54b"
 
 KSUD_SHA256="1cb3bfa072ac9943da8696a3752e18fe31b1350746100ca1fb677b5f3338b083"
 KSUINIT_SHA256="cc87fb5b80b58a7b975598908dd3d10dfecf53cadaca33531e1c65fdbd889f91"
@@ -63,6 +69,16 @@ fetch "SukiSU_Nova_v3.0.0_35000-x86_64-release.apk" "$RELEASE_BASE/SukiSU_Nova_v
 fetch "${KERNEL_TAG}.tar.gz" "$KERNEL_TAR_URL"
 fetch_repo "$WORK_DIR/susfs4ksu-for-lkm" "$SUSFS_LKM_URL" "$SUSFS_LKM_COMMIT"
 fetch_repo "$WORK_DIR/susfs4ksu-binaries" "$SUSFS_BINS_URL" "$SUSFS_BINS_COMMIT"
+fetch "lz4-${LZ4_VER}.tar.gz" "$LZ4_TAR_URL" "$LZ4_TAR_SHA256"
+LZ4_DIR="$WORK_DIR/lz4-${LZ4_VER}"
+if [[ ! -x "$LZ4_DIR/programs/lz4" ]]; then
+    rm -rf "$LZ4_DIR"
+    tar -xzf "$DL_DIR/lz4-${LZ4_VER}.tar.gz" -C "$WORK_DIR"
+    make -C "$LZ4_DIR" -j"$(nproc)" lz4
+fi
+export PATH="$LZ4_DIR/programs:$PATH"
+echo "Using $(command -v lz4): $(lz4 --version 2>&1)"
+lz4 --version 2>&1 | grep -q "v${LZ4_VER}" || { echo "ERROR: expected pinned lz4 ${LZ4_VER}" >&2; exit 1; }
 
 echo "=== [1/6] Patching MuMu kernel & extracting vmlinux ABI metadata ==="
 python3 "$REPO_ROOT/scripts/kernel/patch_mumu_kernel.py" \
