@@ -121,6 +121,42 @@ if [[ ! -f "$GKI_DIR/.prepared_mumu" ]]; then
     touch "$GKI_DIR/.prepared_mumu"
 fi
 echo "GKI kernelrelease: $(cat "$GKI_DIR/include/config/kernel.release" 2>/dev/null || true)"
+
+echo "=== [2b/6] Applying MuMu 24-byte task_struct vendor reservation ==="
+python3 - "$GKI_DIR/include/linux/sched.h" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+s = p.read_text()
+if "ksu_mumu_vendor_reservation" not in s:
+    old = """#ifdef CONFIG_IO_URING
+\tstruct io_uring_task\t\t*io_uring;
+#endif
+
+\t/* Namespaces: */
+\tstruct nsproxy\t\t\t*nsproxy;"""
+    new = """#ifdef CONFIG_IO_URING
+\tstruct io_uring_task\t\t*io_uring;
+#endif
+
+\t/*
+\t * MuMu's shipping 6.1.90-perf+ kernel has an opaque 24-byte vendor
+\t * reservation between io_uring and nsproxy. The ACK source tree does
+\t * not contain it, so fields from nsproxy onward (signal, sighand,
+\t * seccomp, ...) would otherwise be 24 bytes too early.
+\t */
+\tu8 ksu_mumu_vendor_reservation[24];
+
+\t/* Namespaces: */
+\tstruct nsproxy\t\t\t*nsproxy;"""
+    if old not in s:
+        raise SystemExit("ERROR: sched.h anchor not found; refusing to guess layout")
+    p.write_text(s.replace(old, new, 1))
+    print("Inserted 24-byte vendor reservation into GKI task_struct")
+else:
+    print("24-byte vendor reservation already present")
+PY
 cp "$WORK_DIR/Module.symvers" "$GKI_DIR/Module.symvers"
 
 echo "=== [3/6] Building hardened SukiSU Nova LKM ==="
@@ -129,6 +165,27 @@ rm -rf "$NOVA_SRC"
 mkdir -p "$NOVA_SRC"
 tar -xzf "$DL_DIR/SukiSU-Nova-${NOVA_COMMIT}.tar.gz" -C "$NOVA_SRC" --strip-components=1
 python3 "$REPO_ROOT/scripts/build/harden_nova.py" "$NOVA_SRC/kernel"
+python3 - "$NOVA_SRC/kernel/core/init.c" <<'PY'
+from pathlib import Path
+import sys
+
+p = Path(sys.argv[1])
+s = p.read_text()
+needle = "#include <linux/random.h>\n"
+if "MuMu task_struct ABI" not in s:
+    if needle not in s:
+        raise SystemExit("ERROR: init.c include anchor not found")
+    checks = """#include <linux/random.h>
+
+/* MuMu Android 15 x86_64 audited task_struct ABI (ACK + 24-byte vendor reservation). */
+_Static_assert(sizeof(struct task_struct) == 8256, "MuMu task_struct ABI: size mismatch");
+_Static_assert(__builtin_offsetof(struct task_struct, signal) == 0x858, "MuMu task_struct ABI: signal offset mismatch");
+_Static_assert(__builtin_offsetof(struct task_struct, sighand) == 0x860, "MuMu task_struct ABI: sighand offset mismatch");
+_Static_assert(__builtin_offsetof(struct task_struct, seccomp) == 0x8c8, "MuMu task_struct ABI: seccomp offset mismatch");
+_Static_assert(__builtin_offsetof(struct task_struct, seccomp.filter) == 0x8d0, "MuMu task_struct ABI: seccomp.filter offset mismatch");
+"""
+    p.write_text(s.replace(needle, checks, 1))
+PY
 cp "$WORK_DIR/Module.symvers" "$NOVA_SRC/kernel/Module.symvers"
 make -C "$GKI_DIR" M="$NOVA_SRC/kernel" ARCH=x86_64 KBUILD_MODPOST_WARN=1 \
     CONFIG_KSU=m CONFIG_KSU_DEBUG=n CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER=y \
