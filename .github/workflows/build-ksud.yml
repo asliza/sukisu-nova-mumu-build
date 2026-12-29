@@ -1,0 +1,65 @@
+name: Build matching x86_64 ksud for SukiSU Nova
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-ksud.yml'
+
+jobs:
+  ksud-x86_64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout SukiSU Nova source at kernel commit
+        uses: actions/checkout@v4
+        with:
+          repository: SukiSU-Nova/SukiSU-Nova
+          ref: 4d2be92086794b33afad813e7e032dab99a97623
+          path: src
+          fetch-depth: 0
+          submodules: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang libclang-dev pkg-config libssl-dev git
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+
+      - name: Set up Android NDK
+        run: |
+          set -eux
+          if [ -z "${ANDROID_NDK_HOME:-}" ] || [ ! -d "${ANDROID_NDK_HOME:-}" ]; then
+            NDK="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -1 || true)"
+            if [ -z "$NDK" ]; then
+              SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+              yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+              "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
+              NDK="$SDK/ndk/27.2.12479018"
+            fi
+            export ANDROID_NDK_HOME="$NDK"
+          fi
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
+          test -x "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+
+      - name: Build ksud
+        run: |
+          set -eux
+          cd src
+          source .github/scripts/setup-rust-build.sh x86_64-linux-android 26
+          cargo build --target x86_64-linux-android --release \
+            --manifest-path ./userspace/ksud/Cargo.toml
+          ls -l target/x86_64-linux-android/release/ksud
+          file target/x86_64-linux-android/release/ksud
+
+      - name: Upload ksud artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ksud-x86_64-uapi7
+          path: src/target/x86_64-linux-android/release/ksud
+          if-no-files-found: error
